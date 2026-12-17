@@ -552,10 +552,15 @@
 
         canvasEl.addEventListener('wheel', (e) => {
             e.preventDefault();
-            // la fin de l'élan de macOS ne doit pas relancer le mur pendant son retour au bord
+            // après le rebond, le reste de l'élan de macOS qui pousse encore vers le bord est ignoré ;
+            // un défilement dans l'autre sens reprend la main tout de suite
             if (!(e.ctrlKey || e.metaKey) && wheelSpring && e.timeStamp - lastWheel < 400) {
-                lastWheel = e.timeStamp;
-                return;
+                const towardEdge = (-e.deltaX * springDir.x > 0) || (-e.deltaY * springDir.y > 0);
+                const awayFromEdge = (-e.deltaX * springDir.x < 0) || (-e.deltaY * springDir.y < 0);
+                if (towardEdge || !awayFromEdge) {
+                    lastWheel = e.timeStamp;
+                    return;
+                }
             }
             wheelSpring = false;
             stopInertia();
@@ -574,14 +579,29 @@
                 raw.y += ((view.y > l.maxY && dy > 0) || (view.y < l.minY && dy < 0)) ? dy * 0.3 : dy;
                 showRaw(TRACKPAD_STRETCH);
                 applyView(false);
-                // quand le défilement s'arrête : retour en douceur dans les limites
-                clearTimeout(wheelEndTimer);
-                wheelEndTimer = setTimeout(() => { if (isOutside()) { wheelSpring = true; springBack(300); } }, 120);
+                // dès qu'il touche le bord, le mur revient presque aussitôt,
+                // sans attendre la fin de l'élan de macOS (qui peut durer une à deux secondes)
+                if (isOutside()) {
+                    if (!wheelEndTimer) wheelEndTimer = setTimeout(wheelBounce, 100);
+                } else {
+                    clearTimeout(wheelEndTimer);
+                    wheelEndTimer = 0;
+                }
             }
             lastWheel = e.timeStamp;
             markMoving();
         }, { passive: false });
         let lastWheel = -1e9, wheelEndTimer = 0, wheelSpring = false;
+        const springDir = { x: 0, y: 0 };   // côté du bord touché (+1 / −1), pour reconnaître l'élan qui y pousse encore
+        function wheelBounce() {
+            wheelEndTimer = 0;
+            if (!isOutside()) return;
+            const l = limits();
+            springDir.x = view.x > l.maxX ? 1 : view.x < l.minX ? -1 : 0;
+            springDir.y = view.y > l.maxY ? 1 : view.y < l.minY ? -1 : 0;
+            wheelSpring = true;
+            springBack(300);
+        }
 
         const centerX = () => canvasEl.clientWidth / 2, centerY = () => canvasEl.clientHeight / 2;
 
