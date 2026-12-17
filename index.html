@@ -549,6 +549,12 @@
 
         canvasEl.addEventListener('wheel', (e) => {
             e.preventDefault();
+            // la fin de l'élan de macOS ne doit pas relancer le mur pendant son retour au bord
+            if (!(e.ctrlKey || e.metaKey) && wheelSpring && e.timeStamp - lastWheel < 400) {
+                lastWheel = e.timeStamp;
+                return;
+            }
+            wheelSpring = false;
             stopInertia();
             if (e.ctrlKey || e.metaKey) {
                 // pincement sur trackpad, ou Ctrl + molette
@@ -559,20 +565,20 @@
                 // défilement au trackpad : même élastique qu'au doigt
                 if (e.timeStamp - lastWheel > 150) syncRaw();
                 const l = limits();
-                // une fois passé le bord, l'élan de macOS pousse beaucoup moins
+                // une fois passé le bord, le trackpad pousse beaucoup moins (sinon l'élan de macOS l'emporte loin)
                 const dx = -e.deltaX, dy = -e.deltaY;
-                raw.x += ((view.x > l.maxX && dx > 0) || (view.x < l.minX && dx < 0)) ? dx * 0.3 : dx;
-                raw.y += ((view.y > l.maxY && dy > 0) || (view.y < l.minY && dy < 0)) ? dy * 0.3 : dy;
+                raw.x += ((view.x > l.maxX && dx > 0) || (view.x < l.minX && dx < 0)) ? dx * 0.08 : dx;
+                raw.y += ((view.y > l.maxY && dy > 0) || (view.y < l.minY && dy < 0)) ? dy * 0.08 : dy;
                 showRaw();
                 applyView(false);
                 // quand le défilement s'arrête : retour en douceur dans les limites
                 clearTimeout(wheelEndTimer);
-                wheelEndTimer = setTimeout(() => { if (isOutside()) springBack(); }, 140);
+                wheelEndTimer = setTimeout(() => { if (isOutside()) { wheelSpring = true; springBack(); } }, 120);
             }
             lastWheel = e.timeStamp;
             markMoving();
         }, { passive: false });
-        let lastWheel = -1e9, wheelEndTimer = 0;
+        let lastWheel = -1e9, wheelEndTimer = 0, wheelSpring = false;
 
         const centerX = () => canvasEl.clientWidth / 2, centerY = () => canvasEl.clientHeight / 2;
 
