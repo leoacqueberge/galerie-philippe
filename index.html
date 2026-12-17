@@ -171,6 +171,7 @@
         <div class="canvas-world" id="canvasWorld"></div>
     </div>
 
+    <script src="vendor/wall-libs.js"></script>
     <script>
         // ---------- Images (hébergées sur ImageKit) ----------
         // ImageKit redimensionne et convertit à la volée (AVIF / WebP selon le navigateur).
@@ -279,42 +280,6 @@
             view.y = Math.min(l.maxY, Math.max(l.minY, view.y));
         }
 
-        // ---------- Élastique aux bords (comme sur iOS) ----------
-        // au-delà du bord, le mur suit de moins en moins le doigt
-        const stretch = (d, dim) => (1 - 1 / (d * 0.55 / dim + 1)) * dim;
-        const unstretch = (s, dim) => (dim / (1 - Math.min(s, dim * 0.99) / dim) - dim) / 0.55;
-        function rubber(v, min, max, dim) {
-            if (v < min) return min - stretch(min - v, dim);
-            if (v > max) return max + stretch(v - max, dim);
-            return v;
-        }
-        function unrubber(v, min, max, dim) {
-            if (v < min) return min - unstretch(min - v, dim);
-            if (v > max) return max + unstretch(v - max, dim);
-            return v;
-        }
-        // position « tirée » par le doigt, avant résistance
-        const raw = { x: 0, y: 0 };
-        // reach : dépassement maximal possible (au doigt : la taille de l'écran, comme iOS ;
-        // au trackpad : TRACKPAD_STRETCH px, sinon l'élan de macOS emporte le mur trop loin)
-        const TRACKPAD_STRETCH = 40;
-        function syncRaw(reach) {
-            if (!bounds) { raw.x = view.x; raw.y = view.y; return; }
-            const l = limits();
-            raw.x = unrubber(view.x, l.minX, l.maxX, reach || canvasEl.clientWidth);
-            raw.y = unrubber(view.y, l.minY, l.maxY, reach || canvasEl.clientHeight);
-        }
-        function showRaw(reach) {
-            const l = limits();
-            view.x = rubber(raw.x, l.minX, l.maxX, reach || canvasEl.clientWidth);
-            view.y = rubber(raw.y, l.minY, l.maxY, reach || canvasEl.clientHeight);
-        }
-        function isOutside() {
-            const l = limits();
-            return view.x < l.minX - 0.5 || view.x > l.maxX + 0.5 || view.y < l.minY - 0.5 || view.y > l.maxY + 0.5;
-        }
-
-        // zoom autour d'un point de l'écran (sx, sy)
         function zoomAt(sx, sy, factor, animate) {
             const z = Math.min(MAX_ZOOM, Math.max(minZoom(), view.z * factor));
             const k = z / view.z;
@@ -408,10 +373,7 @@
         }
 
         // --- gestes : glisser, pincer, molette ---
-        const pointers = new Map();
-        let gesture = null;   // { x, y, dist, moved }
         let idleTimer = null;
-
         function markMoving() {
             worldEl.classList.add('moving');
             clearTimeout(idleTimer);
@@ -419,189 +381,108 @@
             idleTimer = setTimeout(() => worldEl.classList.remove('moving'), 180);
         }
 
-        function gestureCenter() {
-            const pts = [...pointers.values()];
-            const x = pts.reduce((s, p) => s + p.x, 0) / pts.length;
-            const y = pts.reduce((s, p) => s + p.y, 0) / pts.length;
-            const dist = pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
-            return { x, y, dist };
-        }
+        // ---------- Gestes et physique ----------
+        // Gestes (doigt, souris, trackpad, pincement Safari/Chrome) : @use-gesture  — github.com/pmndrs/use-gesture
+        // Élan, rebond et retour aux bords : Motion (inertia)                        — github.com/motiondivision/motion
+        // Les deux sont regroupées dans vendor/wall-libs.js (voir tools/build-libs.sh).
+        const { Gesture, inertia } = window.WallLibs;
 
-        // ---------- Inertie : au lâcher, le mur continue sur sa lancée puis ralentit ----------
-        let samples = [];          // dernières positions du doigt, pour mesurer sa vitesse
-        let inertiaRaf = 0;
+        // réglages de la physique (Motion) : vitesses en px/s
+        const GLIDE = { power: 0.8, timeConstant: 325, bounceStiffness: 300, bounceDamping: 40, restDelta: 0.5 };
+        const WHEEL_BOUNCE = { ...GLIDE, bounceStiffness: 1000, bounceDamping: 70 };   // rebond plus court au trackpad
+        const WHEEL_MAX_SPEED = 0.6;   // px/ms : vitesse max transmise au rebond (sinon l'élan de macOS l'envoie trop loin)
 
+        let motionRaf = 0;
         function stopInertia() {
-            cancelAnimationFrame(inertiaRaf);
-            inertiaRaf = 0;
+            cancelAnimationFrame(motionRaf);
+            motionRaf = 0;
         }
-
-        // retour en douceur dans les limites
-        function springBack(dur = 450) {
-            const from = { x: view.x, y: view.y };
-            clampView();
-            const to = { x: view.x, y: view.y };
-            view.x = from.x; view.y = from.y;
-            if (Math.abs(to.x - from.x) < 0.5 && Math.abs(to.y - from.y) < 0.5) return;
-            const t0 = performance.now();
-            const step = (now) => {
-                const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
-                view.x = from.x + (to.x - from.x) * e;
-                view.y = from.y + (to.y - from.y) * e;
-                applyView(false);
-                markMoving();
-                inertiaRaf = k < 1 ? requestAnimationFrame(step) : 0;
-            };
-            inertiaRaf = requestAnimationFrame(step);
-        }
-
-        function startInertia(releaseTime) {
-            const recent = samples.filter((p) => releaseTime - p.t < 100);
-            samples = [];
-            let vx = 0, vy = 0;   // px par ms
-            if (recent.length >= 2 && releaseTime - recent[recent.length - 1].t <= 50) { // sinon : doigt arrêté avant de lâcher
-                const a = recent[0], b = recent[recent.length - 1];
-                const dt = Math.max(1, b.t - a.t);
-                vx = (b.x - a.x) / dt; vy = (b.y - a.y) / dt;
-            }
-            if (Math.hypot(vx, vy) < 0.15) { springBack(); return; }
-            syncRaw();
-            let last = performance.now();
-            const step = (now) => {
-                const elapsed = Math.min(32, now - last);
-                last = now;
-                raw.x += vx * elapsed;
-                raw.y += vy * elapsed;
-                showRaw();
-                // freinage proche du défilement d'iOS ; bien plus fort une fois passé le bord
-                const l = limits();
-                const outX = (raw.x < l.minX && vx < 0) || (raw.x > l.maxX && vx > 0);
-                const outY = (raw.y < l.minY && vy < 0) || (raw.y > l.maxY && vy > 0);
-                vx *= Math.exp(-elapsed / (outX ? 28 : 325));
-                vy *= Math.exp(-elapsed / (outY ? 28 : 325));
-                applyView(false);
-                markMoving();
-                if (Math.hypot(vx, vy) > 0.02) inertiaRaf = requestAnimationFrame(step);
-                else { inertiaRaf = 0; springBack(); }
-            };
-            inertiaRaf = requestAnimationFrame(step);
-        }
-
-        canvasEl.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0 && e.pointerType === 'mouse') return;
+        // fait avancer le mur selon deux animations Motion (x et y)
+        function runMotion(gx, gy) {
             stopInertia();
-            samples = [];
-            syncRaw();
-            canvasEl.setPointerCapture(e.pointerId);
-            pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-            const c = gestureCenter();
-            gesture = { ...c, moved: gesture ? gesture.moved : false, target: e.target };
-            canvasEl.classList.add('dragging');
-        });
-
-        canvasEl.addEventListener('pointermove', (e) => {
-            if (!pointers.has(e.pointerId)) return;
-            pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-            const c = gestureCenter();
-            const dx = c.x - gesture.x, dy = c.y - gesture.y;
-            if (!gesture.moved && Math.hypot(dx, dy) < 5 && pointers.size === 1) return;
-            gesture.moved = true;
-            if (pointers.size > 1 && gesture.dist > 0) {
-                view.x += dx;
-                view.y += dy;
-                zoomAt(c.x, c.y, c.dist / gesture.dist, false);
-                syncRaw();
-            } else {
-                raw.x += dx;
-                raw.y += dy;
-                showRaw();   // au-delà du bord : résistance
+            const t0 = performance.now();
+            const tick = (now) => {
+                const a = gx.next(now - t0), b = gy.next(now - t0);
+                view.x = a.value;
+                view.y = b.value;
                 applyView(false);
-            }
-            gesture.x = c.x; gesture.y = c.y; gesture.dist = c.dist;
-            if (pointers.size === 1) {
-                samples.push({ x: c.x, y: c.y, t: e.timeStamp });
-                if (samples.length > 20) samples.shift();
-            } else {
-                samples = [];   // pas d'élan après un pincement
-            }
-            markMoving();
-        });
-
-        function endPointer(e) {
-            if (!pointers.has(e.pointerId)) return;
-            pointers.delete(e.pointerId);
-            if (pointers.size === 0) {
-                canvasEl.classList.remove('dragging');
-                // simple clic sur une toile : plein écran
-                if (!gesture.moved && e.type === 'pointerup' && gesture.target.tagName === 'IMG') {
-                    openFullscreen(gesture.target);
-                } else if (gesture.moved && e.type === 'pointerup') {
-                    startInertia(e.timeStamp);
-                } else if (isOutside()) {
-                    springBack();
-                }
-                gesture = null;
-            } else {
-                samples = [];
-                syncRaw();
-                gesture = { ...gestureCenter(), moved: true, target: null };
-            }
+                markMoving();
+                motionRaf = a.done && b.done ? 0 : requestAnimationFrame(tick);
+            };
+            motionRaf = requestAnimationFrame(tick);
         }
-        canvasEl.addEventListener('pointerup', endPointer);
-        canvasEl.addEventListener('pointercancel', endPointer);
+        // élan (vitesse en px/ms) : Motion ralentit le mur, le fait rebondir au bord,
+        // ou le ramène dans les limites s'il a été tiré au-delà
+        function glide(vx, vy, physics = GLIDE) {
+            const l = limits();
+            runMotion(
+                inertia({ ...physics, keyframes: [view.x], velocity: vx * 1000, min: l.minX, max: l.maxX }),
+                inertia({ ...physics, keyframes: [view.y], velocity: vy * 1000, min: l.minY, max: l.maxY }),
+            );
+        }
 
-        canvasEl.addEventListener('wheel', (e) => {
-            e.preventDefault();
-            // après le rebond, le reste de l'élan de macOS qui pousse encore vers le bord est ignoré ;
-            // un défilement dans l'autre sens reprend la main tout de suite
-            if (!(e.ctrlKey || e.metaKey) && wheelSpring && e.timeStamp - lastWheel < 400) {
-                const towardEdge = (-e.deltaX * springDir.x > 0) || (-e.deltaY * springDir.y > 0);
-                const awayFromEdge = (-e.deltaX * springDir.x < 0) || (-e.deltaY * springDir.y < 0);
-                if (towardEdge || !awayFromEdge) {
-                    lastWheel = e.timeStamp;
+        // toile touchée à l'appui (pour un simple clic, @use-gesture ne signale pas de début de glisser)
+        let downTarget = null, lastMove = 0;
+        canvasEl.addEventListener('pointerdown', (e) => { downTarget = e.target; stopInertia(); }, true);
+        let wheelBounce = null;   // { until, sx, sy } : rebond au trackpad en cours
+
+        new Gesture(canvasEl, {
+            onDrag: ({ event, offset: [x, y], velocity: [vx, vy], direction: [dx, dy], tap, last, pinching, cancel }) => {
+                if (pinching) return cancel();
+                if (tap) {
+                    // simple clic sur une toile : on l'ouvre
+                    if (downTarget && downTarget.tagName === 'IMG') openFullscreen(downTarget);
                     return;
                 }
-            }
-            wheelSpring = false;
-            stopInertia();
-            if (e.ctrlKey || e.metaKey) {
-                // pincement sur trackpad, ou Ctrl + molette
-                // (limité par cran, pour qu'une molette de souris ne saute pas d'un coup)
-                const d = Math.max(-30, Math.min(30, e.deltaY));
-                zoomAt(e.clientX, e.clientY, Math.exp(-d * 0.01), false);
-            } else {
-                // défilement au trackpad : même élastique qu'au doigt
-                if (e.timeStamp - lastWheel > 150) syncRaw(TRACKPAD_STRETCH);
-                const l = limits();
-                // une fois passé le bord, le trackpad pousse beaucoup moins (sinon l'élan de macOS l'emporte loin)
-                const dx = -e.deltaX, dy = -e.deltaY;
-                raw.x += ((view.x > l.maxX && dx > 0) || (view.x < l.minX && dx < 0)) ? dx * 0.3 : dx;
-                raw.y += ((view.y > l.maxY && dy > 0) || (view.y < l.minY && dy < 0)) ? dy * 0.3 : dy;
-                showRaw(TRACKPAD_STRETCH);
+                canvasEl.classList.toggle('dragging', !last);
+                view.x = x;
+                view.y = y;   // au-delà du bord, @use-gesture applique la résistance
                 applyView(false);
-                // dès qu'il touche le bord, le mur revient presque aussitôt,
-                // sans attendre la fin de l'élan de macOS (qui peut durer une à deux secondes)
-                if (isOutside()) {
-                    if (!wheelEndTimer) wheelEndTimer = setTimeout(wheelBounce, 100);
-                } else {
-                    clearTimeout(wheelEndTimer);
-                    wheelEndTimer = 0;
+                markMoving();
+                if (!last) lastMove = event.timeStamp;
+                // doigt immobile avant de lâcher : pas d'élan, le mur revient juste dans les limites
+                else if (event.timeStamp - lastMove > 60) glide(0, 0);
+                else glide(vx * dx, vy * dy);
+            },
+            onPinchStart: () => stopInertia(),
+            onPinch: ({ origin: [ox, oy], offset: [scale] }) => {
+                zoomAt(ox, oy, scale / view.z, false);
+                markMoving();
+            },
+            onWheel: ({ event, delta: [dx, dy], velocity: [vx, vy], direction: [sx, sy] }) => {
+                event.preventDefault();
+                if (event.ctrlKey || event.metaKey) return;   // pincement au trackpad : géré par onPinch
+                const now = event.timeStamp;
+                // pendant un rebond, le reste de l'élan de macOS qui pousse encore vers le bord est ignoré
+                if (wheelBounce && now < wheelBounce.until &&
+                    ((sx && sx === wheelBounce.sx) || (sy && sy === wheelBounce.sy) || (!dx && !dy))) {
+                    wheelBounce.until = now + 200;
+                    return;
                 }
-            }
-            lastWheel = e.timeStamp;
-            markMoving();
-        }, { passive: false });
-        let lastWheel = -1e9, wheelEndTimer = 0, wheelSpring = false;
-        const springDir = { x: 0, y: 0 };   // côté du bord touché (+1 / −1), pour reconnaître l'élan qui y pousse encore
-        function wheelBounce() {
-            wheelEndTimer = 0;
-            if (!isOutside()) return;
-            const l = limits();
-            springDir.x = view.x > l.maxX ? 1 : view.x < l.minX ? -1 : 0;
-            springDir.y = view.y > l.maxY ? 1 : view.y < l.minY ? -1 : 0;
-            wheelSpring = true;
-            springBack(300);
-        }
+                wheelBounce = null;
+                stopInertia();
+                const l = limits();
+                const nx = view.x - dx, ny = view.y - dy;
+                const hitX = nx < l.minX || nx > l.maxX, hitY = ny < l.minY || ny > l.maxY;
+                view.x = Math.min(l.maxX, Math.max(l.minX, nx));
+                view.y = Math.min(l.maxY, Math.max(l.minY, ny));
+                if (hitX || hitY) {
+                    // le mur arrive au bord lancé : Motion le fait rebondir avec la vitesse du trackpad
+                    const cap = (v) => Math.max(-WHEEL_MAX_SPEED, Math.min(WHEEL_MAX_SPEED, v));
+                    glide(hitX ? cap(-vx * sx) : 0, hitY ? cap(-vy * sy) : 0, WHEEL_BOUNCE);
+                    wheelBounce = { until: now + 200, sx: hitX ? sx : 0, sy: hitY ? sy : 0 };
+                } else {
+                    applyView(false);
+                }
+                markMoving();
+            },
+        }, {
+            drag: { from: () => [view.x, view.y], bounds: () => { const l = limits(); return { left: l.minX, right: l.maxX, top: l.minY, bottom: l.maxY }; }, rubberband: true, filterTaps: true },
+            pinch: { from: () => [view.z, 0], scaleBounds: () => ({ min: minZoom(), max: MAX_ZOOM }), rubberband: false },
+            eventOptions: { passive: false },
+        });
+        // Safari : empêche le zoom de la page entière au pincement (recommandé par @use-gesture)
+        ['gesturestart', 'gesturechange'].forEach((t) => document.addEventListener(t, (e) => e.preventDefault()));
 
         const centerX = () => canvasEl.clientWidth / 2, centerY = () => canvasEl.clientHeight / 2;
 
