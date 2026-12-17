@@ -260,18 +260,55 @@
         }
 
         // empêche de perdre complètement les toiles de vue
-        function clampView() {
-            if (!bounds) return;
+        // positions permises pour le mur (min = max quand il tient à l'écran : il est alors centré)
+        function limits() {
             const w = canvasEl.clientWidth, h = canvasEl.clientHeight, m = 120;
-            const minX = w - m - bounds.right * view.z, maxX = m - bounds.left * view.z;
-            const minY = h - m - bounds.bottom * view.z, maxY = m - bounds.top * view.z;
-            // si le mur est plus petit que l'écran, on le centre au lieu de le coller dans un coin
             const cx = w / 2 - (bounds.left + bounds.right) / 2 * view.z;
             const cy = h / 2 - (bounds.top + bounds.bottom) / 2 * view.z;
             const fitsX = (bounds.right - bounds.left) * view.z <= w - 80;
             const fitsY = (bounds.bottom - bounds.top) * view.z <= h - 80;
-            view.x = fitsX ? cx : Math.min(maxX, Math.max(minX, view.x));
-            view.y = fitsY ? cy : Math.min(maxY, Math.max(minY, view.y));
+            return {
+                minX: fitsX ? cx : w - m - bounds.right * view.z, maxX: fitsX ? cx : m - bounds.left * view.z,
+                minY: fitsY ? cy : h - m - bounds.bottom * view.z, maxY: fitsY ? cy : m - bounds.top * view.z,
+            };
+        }
+        function clampView() {
+            if (!bounds) return;
+            const l = limits();
+            view.x = Math.min(l.maxX, Math.max(l.minX, view.x));
+            view.y = Math.min(l.maxY, Math.max(l.minY, view.y));
+        }
+
+        // ---------- Élastique aux bords (comme sur iOS) ----------
+        // au-delà du bord, le mur suit de moins en moins le doigt
+        const stretch = (d, dim) => (1 - 1 / (d * 0.55 / dim + 1)) * dim;
+        const unstretch = (s, dim) => (dim / (1 - Math.min(s, dim * 0.99) / dim) - dim) / 0.55;
+        function rubber(v, min, max, dim) {
+            if (v < min) return min - stretch(min - v, dim);
+            if (v > max) return max + stretch(v - max, dim);
+            return v;
+        }
+        function unrubber(v, min, max, dim) {
+            if (v < min) return min - unstretch(min - v, dim);
+            if (v > max) return max + unstretch(v - max, dim);
+            return v;
+        }
+        // position « tirée » par le doigt, avant résistance
+        const raw = { x: 0, y: 0 };
+        function syncRaw() {
+            if (!bounds) { raw.x = view.x; raw.y = view.y; return; }
+            const l = limits();
+            raw.x = unrubber(view.x, l.minX, l.maxX, canvasEl.clientWidth);
+            raw.y = unrubber(view.y, l.minY, l.maxY, canvasEl.clientHeight);
+        }
+        function showRaw() {
+            const l = limits();
+            view.x = rubber(raw.x, l.minX, l.maxX, canvasEl.clientWidth);
+            view.y = rubber(raw.y, l.minY, l.maxY, canvasEl.clientHeight);
+        }
+        function isOutside() {
+            const l = limits();
+            return view.x < l.minX - 0.5 || view.x > l.maxX + 0.5 || view.y < l.minY - 0.5 || view.y > l.maxY + 0.5;
         }
 
         // zoom autour d'un point de l'écran (sx, sy)
@@ -396,30 +433,53 @@
             inertiaRaf = 0;
         }
 
+        // retour en douceur dans les limites
+        function springBack() {
+            const from = { x: view.x, y: view.y };
+            clampView();
+            const to = { x: view.x, y: view.y };
+            view.x = from.x; view.y = from.y;
+            if (Math.abs(to.x - from.x) < 0.5 && Math.abs(to.y - from.y) < 0.5) return;
+            const t0 = performance.now(), dur = 450;
+            const step = (now) => {
+                const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+                view.x = from.x + (to.x - from.x) * e;
+                view.y = from.y + (to.y - from.y) * e;
+                applyView(false);
+                markMoving();
+                inertiaRaf = k < 1 ? requestAnimationFrame(step) : 0;
+            };
+            inertiaRaf = requestAnimationFrame(step);
+        }
+
         function startInertia(releaseTime) {
             const recent = samples.filter((p) => releaseTime - p.t < 100);
             samples = [];
-            if (recent.length < 2 || releaseTime - recent[recent.length - 1].t > 50) return; // doigt arrêté avant de lâcher
-            const a = recent[0], b = recent[recent.length - 1];
-            const dt = Math.max(1, b.t - a.t);
-            let vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt;   // px par ms
-            if (Math.hypot(vx, vy) < 0.15) return;
+            let vx = 0, vy = 0;   // px par ms
+            if (recent.length >= 2 && releaseTime - recent[recent.length - 1].t <= 50) { // sinon : doigt arrêté avant de lâcher
+                const a = recent[0], b = recent[recent.length - 1];
+                const dt = Math.max(1, b.t - a.t);
+                vx = (b.x - a.x) / dt; vy = (b.y - a.y) / dt;
+            }
+            if (Math.hypot(vx, vy) < 0.15) { springBack(); return; }
+            syncRaw();
             let last = performance.now();
             const step = (now) => {
                 const elapsed = Math.min(32, now - last);
                 last = now;
-                const px = view.x, py = view.y;
-                view.x += vx * elapsed;
-                view.y += vy * elapsed;
-                clampView();
-                // contre un bord : on arrête dans cette direction
-                if (view.x !== px + vx * elapsed) vx = 0;
-                if (view.y !== py + vy * elapsed) vy = 0;
-                const decay = Math.exp(-elapsed / 325);   // freinage proche du défilement d'iOS
-                vx *= decay; vy *= decay;
+                raw.x += vx * elapsed;
+                raw.y += vy * elapsed;
+                showRaw();
+                // freinage proche du défilement d'iOS ; bien plus fort une fois passé le bord
+                const l = limits();
+                const outX = (raw.x < l.minX && vx < 0) || (raw.x > l.maxX && vx > 0);
+                const outY = (raw.y < l.minY && vy < 0) || (raw.y > l.maxY && vy > 0);
+                vx *= Math.exp(-elapsed / (outX ? 28 : 325));
+                vy *= Math.exp(-elapsed / (outY ? 28 : 325));
                 applyView(false);
                 markMoving();
-                inertiaRaf = Math.hypot(vx, vy) > 0.02 ? requestAnimationFrame(step) : 0;
+                if (Math.hypot(vx, vy) > 0.02) inertiaRaf = requestAnimationFrame(step);
+                else { inertiaRaf = 0; springBack(); }
             };
             inertiaRaf = requestAnimationFrame(step);
         }
@@ -428,6 +488,7 @@
             if (e.button !== 0 && e.pointerType === 'mouse') return;
             stopInertia();
             samples = [];
+            syncRaw();
             canvasEl.setPointerCapture(e.pointerId);
             pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
             const c = gestureCenter();
@@ -442,12 +503,15 @@
             const dx = c.x - gesture.x, dy = c.y - gesture.y;
             if (!gesture.moved && Math.hypot(dx, dy) < 5 && pointers.size === 1) return;
             gesture.moved = true;
-            view.x += dx;
-            view.y += dy;
             if (pointers.size > 1 && gesture.dist > 0) {
+                view.x += dx;
+                view.y += dy;
                 zoomAt(c.x, c.y, c.dist / gesture.dist, false);
+                syncRaw();
             } else {
-                clampView();
+                raw.x += dx;
+                raw.y += dy;
+                showRaw();   // au-delà du bord : résistance
                 applyView(false);
             }
             gesture.x = c.x; gesture.y = c.y; gesture.dist = c.dist;
@@ -470,10 +534,13 @@
                     openFullscreen(gesture.target);
                 } else if (gesture.moved && e.type === 'pointerup') {
                     startInertia(e.timeStamp);
+                } else if (isOutside()) {
+                    springBack();
                 }
                 gesture = null;
             } else {
                 samples = [];
+                syncRaw();
                 gesture = { ...gestureCenter(), moved: true, target: null };
             }
         }
