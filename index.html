@@ -22,20 +22,19 @@
 
         .collection {
             column-count: 5; /* Nombre de colonnes */
-            column-gap: 15px; /* Espacement entre les colonnes */
+            column-gap: 28px; /* Espacement entre les colonnes (place pour les cadres) */
             margin: 0px;
         }
 
         .product {
             break-inside: avoid; /* Évite le découpage des éléments */
-            margin-bottom: 10px; /* Espacement en bas de chaque produit */
-            border-radius: 5px; /* Arrondi des coins du conteneur */
+            margin-bottom: 22px; /* Espacement en bas de chaque produit */
+            padding-top: 6px; /* Laisse respirer l'ombre du cadre */
         }
 
         .product img {
             width: 100%;
             height: auto;
-            border-radius: 5px; /* Arrondi des coins de l'image */
             display: block; /* Pour éviter l'espace en bas des images */
             cursor: pointer; /* Changer le curseur pour indiquer que l'image est cliquable */
         }
@@ -45,7 +44,7 @@
             font-size: 14px;
             color: #333;
             text-align: center; /* Centrer le code produit */
-            padding: 5px; /* Espacement autour du texte */
+            padding: 10px 5px 5px; /* Espacement autour du texte */
         }
 
         @media (max-width: 768px) {
@@ -55,6 +54,7 @@
             
             .collection {
                 column-count: 4; /* Quatre colonnes sur les écrans plus petits */
+                column-gap: 18px;
             }
         }
 
@@ -64,6 +64,7 @@
             }
         }
     </style>
+    <script src="baroque-frames.js"></script>
 </head>
 <body>
     <div class="container">
@@ -135,6 +136,13 @@
                 <div class="product-code">P-${index + 1}</div>
             `;
             collectionElement.appendChild(productDiv);
+
+            // Encadrer l'image une fois son format connu.
+            // Le cadre dépend du nom du fichier : une toile garde toujours le même.
+            const img = productDiv.querySelector('img');
+            const frame = () => BaroqueFrames.wrap(img, BaroqueFrames.randomParams(src));
+            if (img.complete && img.naturalWidth) frame();
+            else img.addEventListener('load', frame, { once: true });
         });
 
         // Fonction pour ouvrir l'image en plein écran
