@@ -7,33 +7,9 @@
     <link rel="preconnect" href="https://ik.imagekit.io">
     <style>
         body {
+            margin: 0;
             background-color: white;
-            padding: 10px;
             font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        }
-
-        .container {
-            margin: 0 auto;
-        }
-
-        .collection {
-            column-count: 5; /* Nombre de colonnes */
-            column-gap: 28px; /* Espacement entre les colonnes (place pour les cadres) */
-            margin: 0px;
-        }
-
-        .product {
-            break-inside: avoid; /* Évite le découpage des éléments */
-            margin-bottom: 14px; /* Espacement en bas de chaque toile */
-            padding-top: 6px; /* Laisse respirer l'ombre du cadre */
-            container-type: inline-size; /* l'épaisseur du cadre suit la largeur de la colonne */
-        }
-
-        .product img {
-            width: 100%;
-            height: auto;
-            display: block; /* Pour éviter l'espace en bas des images */
-            cursor: pointer; /* Changer le curseur pour indiquer que l'image est cliquable */
         }
 
         /* ---------- Cadres ----------
@@ -73,39 +49,6 @@
         }
 
 
-        @media (max-width: 768px) {
-            body {
-                padding: 10px;
-            }
-            
-            .collection {
-                column-count: 4; /* Quatre colonnes sur les écrans plus petits */
-                column-gap: 18px;
-            }
-        }
-
-        @media (max-width: 480px) {
-            .collection {
-                column-count: 2; /* Deux colonnes sur les petits écrans */
-            }
-        }
-
-        /* ---------- Bascule Grille / Canvas ---------- */
-        .mode-switch {
-            position: fixed;
-            top: 14px;
-            right: 14px;
-            z-index: 900;
-            display: flex;
-            gap: 2px;
-            padding: 3px;
-            background: rgba(255, 255, 255, 0.92);
-            border: 1px solid #ddd;
-            border-radius: 999px;
-            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
-        }
-
-        .mode-switch button,
         .canvas-tools button {
             font-family: inherit;
             font-size: 13px;
@@ -117,18 +60,9 @@
             cursor: pointer;
         }
 
-        .mode-switch button[aria-pressed="true"] {
-            background: #222;
-            color: white;
-        }
-
         /* ---------- Mode canvas ---------- */
         body.canvas-mode {
             overflow: hidden;
-        }
-
-        body.canvas-mode .container {
-            display: none;
         }
 
         .canvas {
@@ -229,16 +163,7 @@
         }
     </style>
 </head>
-<body>
-    <div class="container">
-        <div class="collection" id="imageCollection"></div>
-    </div>
-
-    <div class="mode-switch" role="group" aria-label="Affichage">
-        <button type="button" data-mode="grid" aria-pressed="false">Grille</button>
-        <button type="button" data-mode="canvas" aria-pressed="true">Canvas</button>
-    </div>
-
+<body class="canvas-mode">
     <div class="canvas" id="canvas">
         <div class="canvas-world" id="canvasWorld"></div>
     </div>
@@ -297,20 +222,6 @@
         // Mélanger les images
         shuffle(images);
 
-        // ---------- Grille (construite seulement la première fois qu'on l'affiche) ----------
-        const collectionElement = document.getElementById('imageCollection');
-        let gridBuilt = false;
-
-        function buildGrid() {
-            gridBuilt = true;
-            const srcset = (n) => SIZES.slice(0, 2).map((w) => `${imageUrl(n, w)} ${w}w`).join(', ');
-            collectionElement.innerHTML = images.map((n, index) => `
-                <div class="product">
-                    ${framedPainting(n, `Toile P-${index + 1}`,
-                        `loading="lazy" srcset="${srcset(n)}" sizes="(max-width: 480px) 45vw, (max-width: 768px) 23vw, 18vw" onclick="openFullscreen(this)"`)}
-                </div>`).join('');
-        }
-
         // ---------- Mode canvas : un grand mur qu'on parcourt ----------
         const canvasEl = document.getElementById('canvas');
         const worldEl = document.getElementById('canvasWorld');
@@ -319,7 +230,6 @@
         const MIN_ZOOM = 0.12, MAX_ZOOM = 3;
         const view = { x: 0, y: 0, z: 1 };   // translation (px écran) et zoom
         let bounds = null;                    // rectangle occupé par les toiles
-        let canvasBuilt = false;
 
         function applyView(animate) {
             worldEl.classList.toggle('animate', !!animate);
@@ -398,7 +308,6 @@
         // Les dimensions sont connues d'avance : le mur s'affiche tout de suite,
         // et chaque image arrive dans son cadre quand elle est chargée.
         function buildCanvas() {
-            canvasBuilt = true;
             const n = images.length;
             const cols = Math.max(3, Math.round(Math.sqrt(n * 1.6)));
             const colW = 420;
@@ -539,23 +448,10 @@
 
         window.addEventListener('resize', () => { if (bounds) { clampView(); applyView(false); } });
 
-        // --- bascule Grille / Canvas : canvas par défaut, la grille se retient dans l'adresse (#grille) ---
-        function setMode(mode) {
-            const isCanvas = mode === 'canvas';
-            document.body.classList.toggle('canvas-mode', isCanvas);
-            document.querySelectorAll('.mode-switch button').forEach((b) =>
-                b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
-            history.replaceState(null, '', isCanvas ? location.pathname + location.search : '#grille');
-            if (!isCanvas && !gridBuilt) buildGrid();
-            if (isCanvas && !canvasBuilt) {
-                if (matchMedia('(pointer: coarse)').matches) hintEl.textContent = 'Glisse pour te déplacer · pince pour zoomer';
-                setTimeout(() => hintEl.classList.add('hidden'), 6000);
-                buildCanvas();
-            }
-        }
-        document.querySelectorAll('.mode-switch button').forEach((b) =>
-            b.addEventListener('click', () => setMode(b.dataset.mode)));
-        setMode(location.hash === '#grille' ? 'grid' : 'canvas');
+        // --- démarrage ---
+        if (matchMedia('(pointer: coarse)').matches) hintEl.textContent = 'Glisse pour te déplacer · pince pour zoomer';
+        setTimeout(() => hintEl.classList.add('hidden'), 6000);
+        buildCanvas();
 
         // Fonction pour ouvrir l'image en plein écran
         function openFullscreen(img) {
