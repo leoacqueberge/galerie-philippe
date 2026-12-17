@@ -198,7 +198,13 @@
         // ---------- Mode canvas : un grand mur qu'on parcourt ----------
         const canvasEl = document.getElementById('canvas');
         const worldEl = document.getElementById('canvasWorld');
-        const MIN_ZOOM = 0.12, MAX_ZOOM = 3;
+        const MAX_ZOOM = 3;
+        // dézoom maximal : juste assez pour voir tout le mur, pas plus
+        function minZoom() {
+            if (!bounds) return 0.12;
+            const w = canvasEl.clientWidth, h = canvasEl.clientHeight, m = 40;
+            return Math.min(1, (w - 2 * m) / (bounds.right - bounds.left), (h - 2 * m) / (bounds.bottom - bounds.top));
+        }
         const view = { x: 0, y: 0, z: 1 };   // translation (px écran) et zoom
         let bounds = null;                    // rectangle occupé par les toiles
 
@@ -238,13 +244,18 @@
             const w = canvasEl.clientWidth, h = canvasEl.clientHeight, m = 120;
             const minX = w - m - bounds.right * view.z, maxX = m - bounds.left * view.z;
             const minY = h - m - bounds.bottom * view.z, maxY = m - bounds.top * view.z;
-            view.x = Math.min(maxX, Math.max(minX, view.x));
-            view.y = Math.min(maxY, Math.max(minY, view.y));
+            // si le mur est plus petit que l'écran, on le centre au lieu de le coller dans un coin
+            const cx = w / 2 - (bounds.left + bounds.right) / 2 * view.z;
+            const cy = h / 2 - (bounds.top + bounds.bottom) / 2 * view.z;
+            const fitsX = (bounds.right - bounds.left) * view.z <= w - 80;
+            const fitsY = (bounds.bottom - bounds.top) * view.z <= h - 80;
+            view.x = fitsX ? cx : Math.min(maxX, Math.max(minX, view.x));
+            view.y = fitsY ? cy : Math.min(maxY, Math.max(minY, view.y));
         }
 
         // zoom autour d'un point de l'écran (sx, sy)
         function zoomAt(sx, sy, factor, animate) {
-            const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view.z * factor));
+            const z = Math.min(MAX_ZOOM, Math.max(minZoom(), view.z * factor));
             const k = z / view.z;
             view.x = sx - (sx - view.x) * k;
             view.y = sy - (sy - view.y) * k;
@@ -258,7 +269,7 @@
             const w = canvasEl.clientWidth, h = canvasEl.clientHeight, m = 40;
             const bw = bounds.right - bounds.left, bh = bounds.bottom - bounds.top;
             view.z = Math.min(zoomCap, (w - 2 * m) / bw, (h - 2 * m) / bh);
-            view.z = Math.max(MIN_ZOOM, view.z);
+            view.z = Math.max(minZoom(), view.z);
             view.x = w / 2 - (bounds.left + bw / 2) * view.z;
             view.y = h / 2 - (bounds.top + bh / 2) * view.z;
             applyView(animate);
@@ -433,7 +444,7 @@
             e.preventDefault();
         });
 
-        window.addEventListener('resize', () => { if (bounds) { clampView(); applyView(false); } });
+        window.addEventListener('resize', () => { if (bounds) { view.z = Math.max(minZoom(), view.z); clampView(); applyView(false); } });
 
         // --- démarrage ---
         buildCanvas();
