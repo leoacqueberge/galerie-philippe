@@ -6,16 +6,10 @@
     <title>Collection de toiles, 1998-2021</title>
     <link rel="preconnect" href="https://ik.imagekit.io">
     <style>
-        @font-face {
-            font-family: 'Geist';
-            src: url('geist mono/GeistMono-Regular.ttf') format('truetype');
-            font-display: swap; /* le texte s'affiche tout de suite, avant la police */
-        }
-
         body {
             background-color: white;
             padding: 10px;
-            font-family: 'Geist', sans-serif;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         }
 
         .container {
@@ -30,7 +24,7 @@
 
         .product {
             break-inside: avoid; /* Évite le découpage des éléments */
-            margin-bottom: 22px; /* Espacement en bas de chaque produit */
+            margin-bottom: 14px; /* Espacement en bas de chaque toile */
             padding-top: 6px; /* Laisse respirer l'ombre du cadre */
             container-type: inline-size; /* l'épaisseur du cadre suit la largeur de la colonne */
         }
@@ -78,13 +72,6 @@
             background: #e6e0d6; /* teinte d'attente pendant le chargement */
         }
 
-        .product-code {
-            font-family: 'Geist', sans-serif;
-            font-size: 14px;
-            color: #333;
-            text-align: center; /* Centrer le code produit */
-            padding: 10px 5px 5px; /* Espacement autour du texte */
-        }
 
         @media (max-width: 768px) {
             body {
@@ -120,7 +107,7 @@
 
         .mode-switch button,
         .canvas-tools button {
-            font-family: 'Geist', monospace;
+            font-family: inherit;
             font-size: 13px;
             color: #333;
             background: none;
@@ -149,8 +136,7 @@
             position: fixed;
             inset: 0;
             overflow: hidden;
-            background-color: #f4f1ec;
-            background-image: radial-gradient(rgba(0, 0, 0, 0.13) 1px, transparent 1.3px);
+            background-color: #fff;
             touch-action: none;
             cursor: grab;
             user-select: none;
@@ -188,10 +174,6 @@
         .canvas-item img {
             cursor: zoom-in;
             -webkit-user-drag: none;
-        }
-
-        .canvas-item .product-code {
-            padding-top: 12px;
         }
 
         .canvas-tools {
@@ -326,7 +308,6 @@
                 <div class="product">
                     ${framedPainting(n, `Toile P-${index + 1}`,
                         `loading="lazy" srcset="${srcset(n)}" sizes="(max-width: 480px) 45vw, (max-width: 768px) 23vw, 18vw" onclick="openFullscreen(this)"`)}
-                    <div class="product-code">P-${index + 1}</div>
                 </div>`).join('');
         }
 
@@ -343,10 +324,6 @@
         function applyView(animate) {
             worldEl.classList.toggle('animate', !!animate);
             worldEl.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
-            // les points du mur suivent le déplacement
-            const step = 28 * view.z;
-            canvasEl.style.backgroundSize = `${step}px ${step}px`;
-            canvasEl.style.backgroundPosition = `${view.x}px ${view.y}px`;
             zoomLevelEl.textContent = Math.round(view.z * 100) + '%';
             scheduleSharpen();
         }
@@ -431,8 +408,7 @@
                 item.className = 'canvas-item';
                 const width = 230 + Math.random() * 120;
                 item.style.width = width + 'px';
-                item.innerHTML = framedPainting(num, `Toile P-${index + 1}`) +
-                    `<div class="product-code">P-${index + 1}</div>`;
+                item.innerHTML = framedPainting(num, `Toile P-${index + 1}`);
                 worldEl.appendChild(item);
                 return { item, width };
             });
