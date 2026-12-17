@@ -295,16 +295,19 @@
         }
         // position « tirée » par le doigt, avant résistance
         const raw = { x: 0, y: 0 };
-        function syncRaw() {
+        // reach : dépassement maximal possible (au doigt : la taille de l'écran, comme iOS ;
+        // au trackpad : TRACKPAD_STRETCH px, sinon l'élan de macOS emporte le mur trop loin)
+        const TRACKPAD_STRETCH = 40;
+        function syncRaw(reach) {
             if (!bounds) { raw.x = view.x; raw.y = view.y; return; }
             const l = limits();
-            raw.x = unrubber(view.x, l.minX, l.maxX, canvasEl.clientWidth);
-            raw.y = unrubber(view.y, l.minY, l.maxY, canvasEl.clientHeight);
+            raw.x = unrubber(view.x, l.minX, l.maxX, reach || canvasEl.clientWidth);
+            raw.y = unrubber(view.y, l.minY, l.maxY, reach || canvasEl.clientHeight);
         }
-        function showRaw() {
+        function showRaw(reach) {
             const l = limits();
-            view.x = rubber(raw.x, l.minX, l.maxX, canvasEl.clientWidth);
-            view.y = rubber(raw.y, l.minY, l.maxY, canvasEl.clientHeight);
+            view.x = rubber(raw.x, l.minX, l.maxX, reach || canvasEl.clientWidth);
+            view.y = rubber(raw.y, l.minY, l.maxY, reach || canvasEl.clientHeight);
         }
         function isOutside() {
             const l = limits();
@@ -434,13 +437,13 @@
         }
 
         // retour en douceur dans les limites
-        function springBack() {
+        function springBack(dur = 450) {
             const from = { x: view.x, y: view.y };
             clampView();
             const to = { x: view.x, y: view.y };
             view.x = from.x; view.y = from.y;
             if (Math.abs(to.x - from.x) < 0.5 && Math.abs(to.y - from.y) < 0.5) return;
-            const t0 = performance.now(), dur = 450;
+            const t0 = performance.now();
             const step = (now) => {
                 const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
                 view.x = from.x + (to.x - from.x) * e;
@@ -563,17 +566,17 @@
                 zoomAt(e.clientX, e.clientY, Math.exp(-d * 0.01), false);
             } else {
                 // défilement au trackpad : même élastique qu'au doigt
-                if (e.timeStamp - lastWheel > 150) syncRaw();
+                if (e.timeStamp - lastWheel > 150) syncRaw(TRACKPAD_STRETCH);
                 const l = limits();
                 // une fois passé le bord, le trackpad pousse beaucoup moins (sinon l'élan de macOS l'emporte loin)
                 const dx = -e.deltaX, dy = -e.deltaY;
-                raw.x += ((view.x > l.maxX && dx > 0) || (view.x < l.minX && dx < 0)) ? dx * 0.08 : dx;
-                raw.y += ((view.y > l.maxY && dy > 0) || (view.y < l.minY && dy < 0)) ? dy * 0.08 : dy;
-                showRaw();
+                raw.x += ((view.x > l.maxX && dx > 0) || (view.x < l.minX && dx < 0)) ? dx * 0.3 : dx;
+                raw.y += ((view.y > l.maxY && dy > 0) || (view.y < l.minY && dy < 0)) ? dy * 0.3 : dy;
+                showRaw(TRACKPAD_STRETCH);
                 applyView(false);
                 // quand le défilement s'arrête : retour en douceur dans les limites
                 clearTimeout(wheelEndTimer);
-                wheelEndTimer = setTimeout(() => { if (isOutside()) { wheelSpring = true; springBack(); } }, 120);
+                wheelEndTimer = setTimeout(() => { if (isOutside()) { wheelSpring = true; springBack(300); } }, 120);
             }
             lastWheel = e.timeStamp;
             markMoving();
