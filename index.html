@@ -214,8 +214,8 @@
     </div>
 
     <div class="mode-switch" role="group" aria-label="Affichage">
-        <button type="button" data-mode="grid" aria-pressed="true">Grille</button>
-        <button type="button" data-mode="canvas" aria-pressed="false">Canvas</button>
+        <button type="button" data-mode="grid" aria-pressed="false">Grille</button>
+        <button type="button" data-mode="canvas" aria-pressed="true">Canvas</button>
     </div>
 
     <div class="canvas" id="canvas">
@@ -529,13 +529,13 @@
 
         window.addEventListener('resize', () => { if (bounds) { clampView(); applyView(false); } });
 
-        // --- bascule Grille / Canvas (retenue dans l'adresse : #canvas) ---
+        // --- bascule Grille / Canvas : canvas par défaut, la grille se retient dans l'adresse (#grille) ---
         function setMode(mode) {
             const isCanvas = mode === 'canvas';
             document.body.classList.toggle('canvas-mode', isCanvas);
             document.querySelectorAll('.mode-switch button').forEach((b) =>
                 b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
-            history.replaceState(null, '', isCanvas ? '#canvas' : location.pathname + location.search);
+            history.replaceState(null, '', isCanvas ? location.pathname + location.search : '#grille');
             if (isCanvas && !canvasBuilt) {
                 if (matchMedia('(pointer: coarse)').matches) hintEl.textContent = 'Glisse pour te déplacer · pince pour zoomer';
                 setTimeout(() => hintEl.classList.add('hidden'), 6000);
@@ -544,7 +544,7 @@
         }
         document.querySelectorAll('.mode-switch button').forEach((b) =>
             b.addEventListener('click', () => setMode(b.dataset.mode)));
-        if (location.hash === '#canvas') setMode('canvas');
+        setMode(location.hash === '#grille' ? 'grid' : 'canvas');
 
         // Fonction pour ouvrir l'image en plein écran
         function openFullscreen(img) {
