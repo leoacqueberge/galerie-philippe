@@ -556,13 +556,23 @@
                 const d = Math.max(-30, Math.min(30, e.deltaY));
                 zoomAt(e.clientX, e.clientY, Math.exp(-d * 0.01), false);
             } else {
-                view.x -= e.deltaX;
-                view.y -= e.deltaY;
-                clampView();
+                // défilement au trackpad : même élastique qu'au doigt
+                if (e.timeStamp - lastWheel > 150) syncRaw();
+                const l = limits();
+                // une fois passé le bord, l'élan de macOS pousse beaucoup moins
+                const dx = -e.deltaX, dy = -e.deltaY;
+                raw.x += ((view.x > l.maxX && dx > 0) || (view.x < l.minX && dx < 0)) ? dx * 0.3 : dx;
+                raw.y += ((view.y > l.maxY && dy > 0) || (view.y < l.minY && dy < 0)) ? dy * 0.3 : dy;
+                showRaw();
                 applyView(false);
+                // quand le défilement s'arrête : retour en douceur dans les limites
+                clearTimeout(wheelEndTimer);
+                wheelEndTimer = setTimeout(() => { if (isOutside()) springBack(); }, 140);
             }
+            lastWheel = e.timeStamp;
             markMoving();
         }, { passive: false });
+        let lastWheel = -1e9, wheelEndTimer = 0;
 
         const centerX = () => canvasEl.clientWidth / 2, centerY = () => canvasEl.clientHeight / 2;
 
