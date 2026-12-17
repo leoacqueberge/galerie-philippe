@@ -94,6 +94,19 @@
         .canvas-item {
             position: absolute;
             container-type: inline-size;
+            /* apparition : chaque toile arrive en fondu quand son image est prête */
+            opacity: 0;
+            transform: translateY(10px) scale(0.97);
+            transition: opacity 0.9s ease, transform 1.1s cubic-bezier(0.2, 0.8, 0.2, 1);
+        }
+
+        .canvas-item.shown {
+            opacity: 1;
+            transform: none;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .canvas-item { transform: none; transition: opacity 0.4s ease; }
         }
 
         .canvas-item img {
@@ -299,6 +312,27 @@
                 bounds.bottom = Math.max(bounds.bottom, t + item.offsetHeight);
             });
             startView();
+            revealFromCenter(items.map(({ item }) => item));
+        }
+
+        // Les toiles apparaissent en cascade, du centre de l'écran vers les bords,
+        // chacune seulement une fois son image chargée (jamais de cadre vide).
+        function revealFromCenter(items) {
+            const cx = canvasEl.clientWidth / 2, cy = canvasEl.clientHeight / 2;
+            const dist = items.map((item) => Math.hypot(
+                (item.offsetLeft + item.offsetWidth / 2) * view.z + view.x - cx,
+                (item.offsetTop + item.offsetHeight / 2) * view.z + view.y - cy));
+            const maxDist = Math.max(...dist) || 1;
+            items.forEach((item, i) => {
+                const img = item.querySelector('img');
+                const delay = new Promise((r) => setTimeout(r, 150 + (dist[i] / maxDist) * 1100));
+                // decode() attend que l'image soit chargée ET prête à être peinte
+                const loaded = Promise.race([
+                    img.decode().catch(() => {}),
+                    new Promise((r) => setTimeout(r, 5000)), // filet de sécurité si le réseau traîne
+                ]);
+                Promise.all([delay, loaded]).then(() => item.classList.add('shown'));
+            });
         }
 
         // --- gestes : glisser, pincer, molette ---
