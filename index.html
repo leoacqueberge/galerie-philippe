@@ -138,6 +138,19 @@
             opacity: 1;
         }
 
+        .opened-painting .hd {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            opacity: 0;
+            transition: opacity 0.35s ease;
+        }
+
+        .opened-painting .hd.shown {
+            opacity: 1;
+        }
+
         .opened-painting {
             position: fixed;
             z-index: 1001;
@@ -526,29 +539,43 @@
             holder.className = 'opened-painting';
             Object.assign(holder.style, { left: left + 'px', top: top + 'px', width: tw + 'px' });
             const clone = frame.cloneNode(true);
+            const cloneImg = clone.querySelector('img');
+            cloneImg.decoding = 'sync';   // la copie ne doit jamais s'afficher vide, même une image
             holder.appendChild(clone);
 
             // FLIP : on part de la position de la toile sur le mur...
-            const start = `translate(${from.left - left}px, ${from.top - top}px) scale(${from.width / tw})`;
-            holder.style.transform = start;
+            holder.style.transform = `translate(${from.left - left}px, ${from.top - top}px) scale(${from.width / tw})`;
             document.body.append(veil, holder);
-            frame.style.visibility = 'hidden';
-            holder.getBoundingClientRect();
-            // ...et on glisse jusqu'au centre
-            requestAnimationFrame(() => {
-                veil.classList.add('shown');
-                holder.style.transform = 'none';
-            });
-
-            const cloneImg = clone.querySelector('img');
-            if (+img.dataset.size < 1600) {
-                const big = new Image();
-                big.onload = () => { cloneImg.src = big.src; };
-                big.src = imageUrl(img.dataset.n, 1600);
-            }
-
             opened = { frame, veil, holder, closing: false };
             veil.onclick = holder.onclick = closeFullscreen;
+
+            // on attend que la copie soit prête à être peinte avant de masquer l'originale
+            Promise.race([cloneImg.decode().catch(() => {}), new Promise((r) => setTimeout(r, 150))]).then(() => {
+                if (!opened || opened.holder !== holder) return;
+                frame.style.visibility = 'hidden';
+                holder.getBoundingClientRect();
+                // ...et on glisse jusqu'au centre
+                requestAnimationFrame(() => {
+                    if (opened && opened.holder === holder && !opened.closing) {
+                        veil.classList.add('shown');
+                        holder.style.transform = 'none';
+                    }
+                });
+            });
+
+            // version haute définition : posée PAR-DESSUS la petite et fondue une fois décodée,
+            // sans jamais changer la source de l'image visible (sinon Safari peut clignoter)
+            if (+img.dataset.size < 1600) {
+                const big = new Image();
+                big.className = 'hd';
+                big.alt = '';
+                big.src = imageUrl(img.dataset.n, 1600);
+                big.decode().then(() => {
+                    if (!holder.isConnected) return;
+                    clone.appendChild(big);
+                    requestAnimationFrame(() => big.classList.add('shown'));
+                }).catch(() => {});
+            }
         }
 
         function closeFullscreen() {
@@ -560,12 +587,21 @@
             holder.style.transform =
                 `translate(${to.left - holder.offsetLeft}px, ${to.top - holder.offsetTop}px) scale(${to.width / tw})`;
             veil.classList.remove('shown');
-            setTimeout(() => {
+            // on retire la copie à la vraie fin de l'animation (filet de sécurité si l'évènement ne vient pas)
+            let done = false;
+            const finish = () => {
+                if (done) return;
+                done = true;
                 frame.style.visibility = '';
-                veil.remove();
-                holder.remove();
-                opened = null;
-            }, OPEN_MS);
+                // l'originale réapparaît, puis la copie disparaît à l'image suivante : aucun trou
+                requestAnimationFrame(() => {
+                    veil.remove();
+                    holder.remove();
+                    opened = null;
+                });
+            };
+            holder.addEventListener('transitionend', (e) => { if (e.target === holder && e.propertyName === 'transform') finish(); });
+            setTimeout(finish, OPEN_MS + 150);
         }
 
         document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeFullscreen(); });
