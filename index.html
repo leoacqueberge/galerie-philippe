@@ -4,10 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Collection de toiles, 1998-2021</title>
+    <link rel="preconnect" href="https://ik.imagekit.io">
     <style>
         @font-face {
             font-family: 'Geist';
             src: url('geist mono/GeistMono-Regular.ttf') format('truetype');
+            font-display: swap; /* le texte s'affiche tout de suite, avant la police */
         }
 
         body {
@@ -30,6 +32,7 @@
             break-inside: avoid; /* Évite le découpage des éléments */
             margin-bottom: 22px; /* Espacement en bas de chaque produit */
             padding-top: 6px; /* Laisse respirer l'ombre du cadre */
+            container-type: inline-size; /* l'épaisseur du cadre suit la largeur de la colonne */
         }
 
         .product img {
@@ -37,6 +40,42 @@
             height: auto;
             display: block; /* Pour éviter l'espace en bas des images */
             cursor: pointer; /* Changer le curseur pour indiquer que l'image est cliquable */
+        }
+
+        /* ---------- Cadres ----------
+           3 images de cadre (frames/*.webp, générées par tools/make-frames.js)
+           appliquées en "9-slice" : les coins restent intacts, les côtés s'étirent.
+           --t = épaisseur du cadre en fraction de sa largeur totale (calculée en JS). */
+        .frame {
+            position: relative;
+            border-style: solid;
+            border-width: calc(var(--t) * 100cqw);
+            border-image-slice: 122;
+            border-image-repeat: stretch;
+            box-shadow: 0 6px 10px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.2);
+        }
+
+        .frame.dore-lisse { border-image-source: url('frames/dore-lisse.webp'); }
+        .frame.bois-sombre { border-image-source: url('frames/bois-sombre.webp'); }
+        .frame.dore-moulure {
+            border-image-source: url('frames/dore-moulure.webp');
+            border-image-repeat: round; /* les perles se répètent au lieu de s'étirer */
+        }
+
+        /* ombre portée du cadre sur la toile */
+        .frame::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            box-shadow: inset 3px 3px 8px rgba(20, 12, 4, 0.45);
+            pointer-events: none;
+        }
+
+        .frame img {
+            display: block;
+            width: 100%;
+            height: auto;
+            background: #e6e0d6; /* teinte d'attente pendant le chargement */
         }
 
         .product-code {
@@ -143,6 +182,7 @@
 
         .canvas-item {
             position: absolute;
+            container-type: inline-size;
         }
 
         .canvas-item img {
@@ -206,7 +246,6 @@
             opacity: 0;
         }
     </style>
-    <script src="baroque-frames.js"></script>
 </head>
 <body>
     <div class="container">
@@ -232,46 +271,38 @@
     <div class="canvas-hint" id="canvasHint">Glisse pour te déplacer · pince ou Ctrl + molette pour zoomer</div>
 
     <script>
-        // Tableau des images
-        const images = [
-            "galerie apres retouche (low res)/1.jpeg",
-            "galerie apres retouche (low res)/2.jpeg",
-            "galerie apres retouche (low res)/3.jpeg",
-            "galerie apres retouche (low res)/4.jpeg",
-            "galerie apres retouche (low res)/5.jpeg",
-            "galerie apres retouche (low res)/6.jpeg",
-            "galerie apres retouche (low res)/7.jpeg",
-            "galerie apres retouche (low res)/8.jpeg",
-            "galerie apres retouche (low res)/9.jpeg",
-            "galerie apres retouche (low res)/10.jpeg",
-            "galerie apres retouche (low res)/11.jpeg",
-            "galerie apres retouche (low res)/12.jpeg",
-            "galerie apres retouche (low res)/13.jpeg",
-            "galerie apres retouche (low res)/14.jpeg",
-            "galerie apres retouche (low res)/15.jpeg",
-            "galerie apres retouche (low res)/16.jpeg",
-            "galerie apres retouche (low res)/17.jpeg",
-            "galerie apres retouche (low res)/18.jpeg",
-            "galerie apres retouche (low res)/19.jpeg",
-            "galerie apres retouche (low res)/20.jpeg",
-            "galerie apres retouche (low res)/21.jpeg",
-            "galerie apres retouche (low res)/22.jpeg",
-            "galerie apres retouche (low res)/23.jpeg",
-            "galerie apres retouche (low res)/24.jpeg",
-            "galerie apres retouche (low res)/25.jpeg",
-            "galerie apres retouche (low res)/26.jpeg",
-            "galerie apres retouche (low res)/27.jpeg",
-            "galerie apres retouche (low res)/28.jpeg",
-            "galerie apres retouche (low res)/29.jpeg",
-            "galerie apres retouche (low res)/30.jpeg",
-            "galerie apres retouche (low res)/31.jpeg",
-            "galerie apres retouche (low res)/32.jpeg",
-            "galerie apres retouche (low res)/33.jpeg",
-            "galerie apres retouche (low res)/34.jpeg",
-            "galerie apres retouche (low res)/35.jpeg",
-            "galerie apres retouche (low res)/36.jpeg",
-            "galerie apres retouche (low res)/37.jpeg"
-        ];
+        // ---------- Images (hébergées sur ImageKit) ----------
+        // ImageKit redimensionne et convertit à la volée (AVIF / WebP selon le navigateur).
+        const IMAGEKIT = 'https://ik.imagekit.io/zdupkzxdh/Philippe/';
+        const imageUrl = (n, width) => `${IMAGEKIT}${n}.jpg?tr=w-${width},q-${width > 1000 ? 80 : 75},f-auto`;
+        const SIZES = [480, 960, 1600];
+
+        // Dimensions de chaque toile (largeur, hauteur, telles qu'affichées) :
+        // elles permettent de placer les cadres avant que les images soient arrivées.
+        const DIMENSIONS = [[1955, 1314], [1501, 1880], [2227, 1607], [1220, 1830], [1806, 2414], [2027, 2330], [1741, 1772], [1448, 2904], [1819, 1997], [1946, 2067], [1030, 1280], [726, 2812], [1477, 2904], [1954, 1329], [1622, 2382], [1379, 1978], [1758, 2375], [1782, 2146], [1328, 2024], [1337, 1920], [1372, 1885], [1392, 1988], [1171, 1440], [1569, 2694], [1617, 2059], [1490, 1497], [1060, 1396], [1768, 2288], [1562, 2418], [1455, 3100], [2057, 1487], [2287, 581], [1611, 2444], [1747, 2493], [1851, 2566], [1857, 2485], [1762, 1237]];
+
+        // une liste de numéros de toiles : 1 à 37
+        const images = DIMENSIONS.map((_, i) => i + 1);
+
+        // Chaque toile garde toujours le même des 3 cadres
+        const FRAMES = ['dore-lisse', 'bois-sombre', 'dore-moulure'];
+        const frameFor = (n) => FRAMES[(n * 7 + 3) % FRAMES.length];
+
+        // Épaisseur du cadre = 9 % du petit côté de la toile,
+        // exprimée en fraction de la largeur totale (toile + cadre).
+        function frameThickness(n) {
+            const [w, h] = DIMENSIONS[n - 1];
+            const r = h / w;
+            return r >= 1 ? 0.09 / 1.18 : (0.09 * r) / (1 + 0.18 * r);
+        }
+
+        // Une toile encadrée, prête à insérer
+        function framedPainting(n, label, extraImgAttrs = '') {
+            const [w, h] = DIMENSIONS[n - 1];
+            return `<div class="frame ${frameFor(n)}" style="--t:${frameThickness(n).toFixed(4)}">` +
+                `<img src="${imageUrl(n, 480)}" width="${w}" height="${h}" alt="${label}" data-n="${n}" data-size="480" decoding="async" draggable="false" ${extraImgAttrs}>` +
+                `</div>`;
+        }
 
         // Fonction pour mélanger le tableau
         function shuffle(array) {
@@ -284,26 +315,20 @@
         // Mélanger les images
         shuffle(images);
 
-        // Récupérer l'élément de la collection
+        // ---------- Grille (construite seulement la première fois qu'on l'affiche) ----------
         const collectionElement = document.getElementById('imageCollection');
+        let gridBuilt = false;
 
-        // Ajouter les images au DOM
-        images.forEach((src, index) => {
-            const productDiv = document.createElement('div');
-            productDiv.className = 'product';
-            productDiv.innerHTML = `
-                <img src="${src}" alt="Product ${index + 1}" onclick="openFullscreen(this)">
-                <div class="product-code">P-${index + 1}</div>
-            `;
-            collectionElement.appendChild(productDiv);
-
-            // Encadrer l'image une fois son format connu.
-            // Le cadre dépend du nom du fichier : une toile garde toujours le même.
-            const img = productDiv.querySelector('img');
-            const frame = () => BaroqueFrames.wrap(img, BaroqueFrames.randomParams(src));
-            if (img.complete && img.naturalWidth) frame();
-            else img.addEventListener('load', frame, { once: true });
-        });
+        function buildGrid() {
+            gridBuilt = true;
+            const srcset = (n) => SIZES.slice(0, 2).map((w) => `${imageUrl(n, w)} ${w}w`).join(', ');
+            collectionElement.innerHTML = images.map((n, index) => `
+                <div class="product">
+                    ${framedPainting(n, `Toile P-${index + 1}`,
+                        `loading="lazy" srcset="${srcset(n)}" sizes="(max-width: 480px) 45vw, (max-width: 768px) 23vw, 18vw" onclick="openFullscreen(this)"`)}
+                    <div class="product-code">P-${index + 1}</div>
+                </div>`).join('');
+        }
 
         // ---------- Mode canvas : un grand mur qu'on parcourt ----------
         const canvasEl = document.getElementById('canvas');
@@ -323,6 +348,31 @@
             canvasEl.style.backgroundSize = `${step}px ${step}px`;
             canvasEl.style.backgroundPosition = `${view.x}px ${view.y}px`;
             zoomLevelEl.textContent = Math.round(view.z * 100) + '%';
+            scheduleSharpen();
+        }
+
+        // Quand on zoome, les toiles visibles passent à une version plus grande
+        // (960 ou 1600 px), une fois le mouvement terminé.
+        let sharpenTimer = null;
+        function scheduleSharpen() {
+            clearTimeout(sharpenTimer);
+            sharpenTimer = setTimeout(sharpen, 300);
+        }
+
+        function sharpen() {
+            const vw = canvasEl.clientWidth, vh = canvasEl.clientHeight;
+            const dpr = window.devicePixelRatio || 1;
+            worldEl.querySelectorAll('img[data-n]').forEach((img) => {
+                const r = img.getBoundingClientRect();
+                if (r.right < 0 || r.bottom < 0 || r.left > vw || r.top > vh) return; // hors écran
+                const needed = r.width * dpr;
+                const size = SIZES.find((s) => s >= needed * 0.9) || SIZES[SIZES.length - 1];
+                if (size <= +img.dataset.size) return;
+                img.dataset.size = size;
+                const better = new Image();
+                better.onload = () => { img.src = better.src; };
+                better.src = imageUrl(img.dataset.n, size);
+            });
         }
 
         // empêche de perdre complètement les toiles de vue
@@ -367,40 +417,24 @@
             applyView(false);
         }
 
-        function loadImage(src) {
-            return new Promise((resolve) => {
-                const img = new Image();
-                img.onload = img.onerror = () => resolve(img);
-                img.src = src;
-            });
-        }
-
-        // Accrochage façon "salon" : colonnes irrégulières, tailles et écarts variés
-        async function buildCanvas() {
+        // Accrochage façon "salon" : colonnes irrégulières, tailles et écarts variés.
+        // Les dimensions sont connues d'avance : le mur s'affiche tout de suite,
+        // et chaque image arrive dans son cadre quand elle est chargée.
+        function buildCanvas() {
             canvasBuilt = true;
-            const loaded = await Promise.all(images.map(loadImage));
-            const n = loaded.length;
+            const n = images.length;
             const cols = Math.max(3, Math.round(Math.sqrt(n * 1.6)));
             const colW = 420;
             const colHeights = new Array(cols).fill(0).map(() => Math.random() * 160);
-            const items = [];
-
-            loaded.forEach((img, index) => {
-                const src = images[index];
+            const items = images.map((num, index) => {
                 const item = document.createElement('div');
                 item.className = 'canvas-item';
                 const width = 230 + Math.random() * 120;
                 item.style.width = width + 'px';
-                img.alt = `Product ${index + 1}`;
-                img.draggable = false;
-                item.appendChild(img);
-                const code = document.createElement('div');
-                code.className = 'product-code';
-                code.textContent = `P-${index + 1}`;
-                item.appendChild(code);
+                item.innerHTML = framedPainting(num, `Toile P-${index + 1}`) +
+                    `<div class="product-code">P-${index + 1}</div>`;
                 worldEl.appendChild(item);
-                if (img.naturalWidth) BaroqueFrames.wrap(img, BaroqueFrames.randomParams(src));
-                items.push({ item, width });
+                return { item, width };
             });
 
             // on place chaque toile dans la colonne la moins remplie
@@ -536,6 +570,7 @@
             document.querySelectorAll('.mode-switch button').forEach((b) =>
                 b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
             history.replaceState(null, '', isCanvas ? location.pathname + location.search : '#grille');
+            if (!isCanvas && !gridBuilt) buildGrid();
             if (isCanvas && !canvasBuilt) {
                 if (matchMedia('(pointer: coarse)').matches) hintEl.textContent = 'Glisse pour te déplacer · pince pour zoomer';
                 setTimeout(() => hintEl.classList.add('hidden'), 6000);
@@ -562,7 +597,12 @@
             fullScreenDiv.style.justifyContent = 'center';
 
             const fullScreenImg = document.createElement('img');
-            fullScreenImg.src = img.src;
+            fullScreenImg.src = img.src; // la version déjà chargée s'affiche tout de suite...
+            if (img.dataset.n && +img.dataset.size < 1600) {
+                const big = new Image(); // ...puis la grande version la remplace
+                big.onload = () => { fullScreenImg.src = big.src; };
+                big.src = imageUrl(img.dataset.n, 1600);
+            }
             fullScreenImg.style.maxWidth = '90%';
             fullScreenImg.style.maxHeight = '80%';
             fullScreenImg.style.borderRadius = '0';
