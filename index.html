@@ -101,6 +101,35 @@
             -webkit-user-drag: none;
         }
 
+
+        /* ---------- Toile ouverte ---------- */
+        .fullscreen-view {
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            background: #fff;
+            opacity: 0;
+            transition: opacity 0.65s ease;
+            cursor: zoom-out;
+        }
+
+        .fullscreen-view.shown {
+            opacity: 1;
+        }
+
+        .opened-painting {
+            position: fixed;
+            z-index: 1001;
+            container-type: inline-size;
+            transform-origin: 0 0;
+            transition: transform 0.65s cubic-bezier(0.2, 0.8, 0.2, 1);
+            will-change: transform;
+            cursor: zoom-out;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .fullscreen-view, .opened-painting { transition-duration: 1ms; }
+        }
     </style>
 </head>
 <body class="canvas-mode">
@@ -375,40 +404,68 @@
         // --- démarrage ---
         buildCanvas();
 
-        // Fonction pour ouvrir l'image en plein écran
-        function openFullscreen(img) {
-            const fullScreenDiv = document.createElement('div');
-            fullScreenDiv.className = 'fullscreen-view';
-            fullScreenDiv.style.position = 'fixed';
-            fullScreenDiv.style.top = '0';
-            fullScreenDiv.style.left = '0';
-            fullScreenDiv.style.width = '100%';
-            fullScreenDiv.style.height = '100%';
-            fullScreenDiv.style.backgroundColor = 'rgba(0, 0, 0, 0.8)';
-            fullScreenDiv.style.zIndex = '1000';
-            fullScreenDiv.style.display = 'flex';
-            fullScreenDiv.style.alignItems = 'center';
-            fullScreenDiv.style.justifyContent = 'center';
+        // ---------- Toile ouverte : elle vient au centre, les autres s'effacent en fondu blanc ----------
+        const OPEN_MS = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 650;
+        let opened = null;
 
-            const fullScreenImg = document.createElement('img');
-            fullScreenImg.src = img.src; // la version déjà chargée s'affiche tout de suite...
-            if (img.dataset.n && +img.dataset.size < 1600) {
-                const big = new Image(); // ...puis la grande version la remplace
-                big.onload = () => { fullScreenImg.src = big.src; };
+        function openFullscreen(img) {
+            if (opened) return;
+            const frame = img.closest('.frame');
+            const from = frame.getBoundingClientRect();
+            const ratio = from.width / from.height;
+            const vw = innerWidth, vh = innerHeight;
+            const tw = Math.min(vw * 0.86, vh * 0.86 * ratio), th = tw / ratio;
+            const left = (vw - tw) / 2, top = (vh - th) / 2;
+
+            const veil = document.createElement('div');
+            veil.className = 'fullscreen-view';
+            const holder = document.createElement('div');
+            holder.className = 'opened-painting';
+            Object.assign(holder.style, { left: left + 'px', top: top + 'px', width: tw + 'px' });
+            const clone = frame.cloneNode(true);
+            holder.appendChild(clone);
+
+            // FLIP : on part de la position de la toile sur le mur...
+            const start = `translate(${from.left - left}px, ${from.top - top}px) scale(${from.width / tw})`;
+            holder.style.transform = start;
+            document.body.append(veil, holder);
+            frame.style.visibility = 'hidden';
+            holder.getBoundingClientRect();
+            // ...et on glisse jusqu'au centre
+            requestAnimationFrame(() => {
+                veil.classList.add('shown');
+                holder.style.transform = 'none';
+            });
+
+            const cloneImg = clone.querySelector('img');
+            if (+img.dataset.size < 1600) {
+                const big = new Image();
+                big.onload = () => { cloneImg.src = big.src; };
                 big.src = imageUrl(img.dataset.n, 1600);
             }
-            fullScreenImg.style.maxWidth = '90%';
-            fullScreenImg.style.maxHeight = '80%';
-            fullScreenImg.style.borderRadius = '0';
-            fullScreenImg.style.cursor = 'pointer';
 
-            fullScreenDiv.onclick = function() {
-                document.body.removeChild(fullScreenDiv);
-            };
-
-            fullScreenDiv.appendChild(fullScreenImg);
-            document.body.appendChild(fullScreenDiv);
+            opened = { frame, veil, holder, closing: false };
+            veil.onclick = holder.onclick = closeFullscreen;
         }
+
+        function closeFullscreen() {
+            if (!opened || opened.closing) return;
+            opened.closing = true;
+            const { frame, veil, holder } = opened;
+            const to = frame.getBoundingClientRect();
+            const tw = holder.offsetWidth;
+            holder.style.transform =
+                `translate(${to.left - holder.offsetLeft}px, ${to.top - holder.offsetTop}px) scale(${to.width / tw})`;
+            veil.classList.remove('shown');
+            setTimeout(() => {
+                frame.style.visibility = '';
+                veil.remove();
+                holder.remove();
+                opened = null;
+            }, OPEN_MS);
+        }
+
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeFullscreen(); });
     </script>
 </body>
 </html>
