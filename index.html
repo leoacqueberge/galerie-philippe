@@ -25,10 +25,12 @@
             box-shadow: 0 6px 10px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.2);
         }
 
-        .frame.dore-lisse { border-image-source: url('frames/dore-lisse.webp'); }
-        .frame.bois-sombre { border-image-source: url('frames/bois-sombre.webp'); }
+        /* couleur de fond assortie : masque les joints fins entre les morceaux du cadre */
+        .frame.dore-lisse { border-image-source: url('frames/dore-lisse.webp'); background-color: #a8843c; }
+        .frame.bois-sombre { border-image-source: url('frames/bois-sombre.webp'); background-color: #2e1c10; }
         .frame.dore-moulure {
             border-image-source: url('frames/dore-moulure.webp');
+            background-color: #a8843c;
             border-image-repeat: round; /* les perles se répètent au lieu de s'étirer */
         }
 
@@ -48,17 +50,6 @@
             background: #e6e0d6; /* teinte d'attente pendant le chargement */
         }
 
-
-        .canvas-tools button {
-            font-family: inherit;
-            font-size: 13px;
-            color: #333;
-            background: none;
-            border: 0;
-            border-radius: 999px;
-            padding: 6px 14px;
-            cursor: pointer;
-        }
 
         /* ---------- Mode canvas ---------- */
         body.canvas-mode {
@@ -110,72 +101,12 @@
             -webkit-user-drag: none;
         }
 
-        .canvas-tools {
-            position: fixed;
-            right: 14px;
-            bottom: 14px;
-            z-index: 900;
-            display: none;
-            align-items: center;
-            gap: 2px;
-            padding: 3px;
-            background: rgba(255, 255, 255, 0.92);
-            border: 1px solid #ddd;
-            border-radius: 999px;
-            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
-        }
-
-        body.canvas-mode .canvas-tools {
-            display: flex;
-        }
-
-        .canvas-tools .zoom-level {
-            font-size: 12px;
-            color: #777;
-            min-width: 44px;
-            text-align: center;
-        }
-
-        .canvas-hint {
-            position: fixed;
-            left: 50%;
-            bottom: 70px;
-            transform: translateX(-50%);
-            z-index: 900;
-            max-width: calc(100% - 40px);
-            padding: 6px 14px;
-            border-radius: 999px;
-            background: rgba(34, 34, 34, 0.82);
-            font-size: 12px;
-            color: white;
-            text-align: center;
-            pointer-events: none;
-            transition: opacity 0.6s;
-            display: none;
-        }
-
-        body.canvas-mode .canvas-hint {
-            display: block;
-        }
-
-        .canvas-hint.hidden {
-            opacity: 0;
-        }
     </style>
 </head>
 <body class="canvas-mode">
     <div class="canvas" id="canvas">
         <div class="canvas-world" id="canvasWorld"></div>
     </div>
-
-    <div class="canvas-tools">
-        <button type="button" id="zoomOut" aria-label="Dézoomer">−</button>
-        <span class="zoom-level" id="zoomLevel">100%</span>
-        <button type="button" id="zoomIn" aria-label="Zoomer">+</button>
-        <button type="button" id="zoomFit">Vue d'ensemble</button>
-    </div>
-
-    <div class="canvas-hint" id="canvasHint">Glisse pour te déplacer · pince ou Ctrl + molette pour zoomer</div>
 
     <script>
         // ---------- Images (hébergées sur ImageKit) ----------
@@ -225,8 +156,6 @@
         // ---------- Mode canvas : un grand mur qu'on parcourt ----------
         const canvasEl = document.getElementById('canvas');
         const worldEl = document.getElementById('canvasWorld');
-        const zoomLevelEl = document.getElementById('zoomLevel');
-        const hintEl = document.getElementById('canvasHint');
         const MIN_ZOOM = 0.12, MAX_ZOOM = 3;
         const view = { x: 0, y: 0, z: 1 };   // translation (px écran) et zoom
         let bounds = null;                    // rectangle occupé par les toiles
@@ -234,7 +163,6 @@
         function applyView(animate) {
             worldEl.classList.toggle('animate', !!animate);
             worldEl.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
-            zoomLevelEl.textContent = Math.round(view.z * 100) + '%';
             scheduleSharpen();
         }
 
@@ -351,7 +279,6 @@
 
         function markMoving() {
             worldEl.classList.add('moving');
-            hintEl.classList.add('hidden');
             clearTimeout(idleTimer);
             // une fois immobile, on retire will-change pour que les cadres redeviennent nets
             idleTimer = setTimeout(() => worldEl.classList.remove('moving'), 180);
@@ -427,9 +354,6 @@
         }, { passive: false });
 
         const centerX = () => canvasEl.clientWidth / 2, centerY = () => canvasEl.clientHeight / 2;
-        document.getElementById('zoomIn').onclick = () => zoomAt(centerX(), centerY(), 1.4, true);
-        document.getElementById('zoomOut').onclick = () => zoomAt(centerX(), centerY(), 1 / 1.4, true);
-        document.getElementById('zoomFit').onclick = () => fitView(1, true);
 
         document.addEventListener('keydown', (e) => {
             if (!document.body.classList.contains('canvas-mode') || document.querySelector('.fullscreen-view')) return;
@@ -449,8 +373,6 @@
         window.addEventListener('resize', () => { if (bounds) { clampView(); applyView(false); } });
 
         // --- démarrage ---
-        if (matchMedia('(pointer: coarse)').matches) hintEl.textContent = 'Glisse pour te déplacer · pince pour zoomer';
-        setTimeout(() => hintEl.classList.add('hidden'), 6000);
         buildCanvas();
 
         // Fonction pour ouvrir l'image en plein écran
