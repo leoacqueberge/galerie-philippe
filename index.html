@@ -63,6 +63,148 @@
                 column-count: 2; /* Deux colonnes sur les petits écrans */
             }
         }
+
+        /* ---------- Bascule Grille / Canvas ---------- */
+        .mode-switch {
+            position: fixed;
+            top: 14px;
+            right: 14px;
+            z-index: 900;
+            display: flex;
+            gap: 2px;
+            padding: 3px;
+            background: rgba(255, 255, 255, 0.92);
+            border: 1px solid #ddd;
+            border-radius: 999px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+        }
+
+        .mode-switch button,
+        .canvas-tools button {
+            font-family: 'Geist', monospace;
+            font-size: 13px;
+            color: #333;
+            background: none;
+            border: 0;
+            border-radius: 999px;
+            padding: 6px 14px;
+            cursor: pointer;
+        }
+
+        .mode-switch button[aria-pressed="true"] {
+            background: #222;
+            color: white;
+        }
+
+        /* ---------- Mode canvas ---------- */
+        body.canvas-mode {
+            overflow: hidden;
+        }
+
+        body.canvas-mode .container {
+            display: none;
+        }
+
+        .canvas {
+            display: none;
+            position: fixed;
+            inset: 0;
+            overflow: hidden;
+            background-color: #f4f1ec;
+            background-image: radial-gradient(rgba(0, 0, 0, 0.13) 1px, transparent 1.3px);
+            touch-action: none;
+            cursor: grab;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body.canvas-mode .canvas {
+            display: block;
+        }
+
+        .canvas.dragging {
+            cursor: grabbing;
+        }
+
+        .canvas-world {
+            position: absolute;
+            left: 0;
+            top: 0;
+            transform-origin: 0 0;
+        }
+
+        .canvas-world.animate {
+            transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+        }
+
+        .canvas-world.moving {
+            will-change: transform;
+        }
+
+        .canvas-item {
+            position: absolute;
+        }
+
+        .canvas-item img {
+            cursor: zoom-in;
+            -webkit-user-drag: none;
+        }
+
+        .canvas-item .product-code {
+            padding-top: 12px;
+        }
+
+        .canvas-tools {
+            position: fixed;
+            right: 14px;
+            bottom: 14px;
+            z-index: 900;
+            display: none;
+            align-items: center;
+            gap: 2px;
+            padding: 3px;
+            background: rgba(255, 255, 255, 0.92);
+            border: 1px solid #ddd;
+            border-radius: 999px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+        }
+
+        body.canvas-mode .canvas-tools {
+            display: flex;
+        }
+
+        .canvas-tools .zoom-level {
+            font-size: 12px;
+            color: #777;
+            min-width: 44px;
+            text-align: center;
+        }
+
+        .canvas-hint {
+            position: fixed;
+            left: 50%;
+            bottom: 70px;
+            transform: translateX(-50%);
+            z-index: 900;
+            max-width: calc(100% - 40px);
+            padding: 6px 14px;
+            border-radius: 999px;
+            background: rgba(34, 34, 34, 0.82);
+            font-size: 12px;
+            color: white;
+            text-align: center;
+            pointer-events: none;
+            transition: opacity 0.6s;
+            display: none;
+        }
+
+        body.canvas-mode .canvas-hint {
+            display: block;
+        }
+
+        .canvas-hint.hidden {
+            opacity: 0;
+        }
     </style>
     <script src="baroque-frames.js"></script>
 </head>
@@ -70,6 +212,24 @@
     <div class="container">
         <div class="collection" id="imageCollection"></div>
     </div>
+
+    <div class="mode-switch" role="group" aria-label="Affichage">
+        <button type="button" data-mode="grid" aria-pressed="true">Grille</button>
+        <button type="button" data-mode="canvas" aria-pressed="false">Canvas</button>
+    </div>
+
+    <div class="canvas" id="canvas">
+        <div class="canvas-world" id="canvasWorld"></div>
+    </div>
+
+    <div class="canvas-tools">
+        <button type="button" id="zoomOut" aria-label="Dézoomer">−</button>
+        <span class="zoom-level" id="zoomLevel">100%</span>
+        <button type="button" id="zoomIn" aria-label="Zoomer">+</button>
+        <button type="button" id="zoomFit">Vue d'ensemble</button>
+    </div>
+
+    <div class="canvas-hint" id="canvasHint">Glisse pour te déplacer · pince ou Ctrl + molette pour zoomer</div>
 
     <script>
         // Tableau des images
@@ -145,9 +305,251 @@
             else img.addEventListener('load', frame, { once: true });
         });
 
+        // ---------- Mode canvas : un grand mur qu'on parcourt ----------
+        const canvasEl = document.getElementById('canvas');
+        const worldEl = document.getElementById('canvasWorld');
+        const zoomLevelEl = document.getElementById('zoomLevel');
+        const hintEl = document.getElementById('canvasHint');
+        const MIN_ZOOM = 0.12, MAX_ZOOM = 3;
+        const view = { x: 0, y: 0, z: 1 };   // translation (px écran) et zoom
+        let bounds = null;                    // rectangle occupé par les toiles
+        let canvasBuilt = false;
+
+        function applyView(animate) {
+            worldEl.classList.toggle('animate', !!animate);
+            worldEl.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
+            // les points du mur suivent le déplacement
+            const step = 28 * view.z;
+            canvasEl.style.backgroundSize = `${step}px ${step}px`;
+            canvasEl.style.backgroundPosition = `${view.x}px ${view.y}px`;
+            zoomLevelEl.textContent = Math.round(view.z * 100) + '%';
+        }
+
+        // empêche de perdre complètement les toiles de vue
+        function clampView() {
+            if (!bounds) return;
+            const w = canvasEl.clientWidth, h = canvasEl.clientHeight, m = 120;
+            const minX = w - m - bounds.right * view.z, maxX = m - bounds.left * view.z;
+            const minY = h - m - bounds.bottom * view.z, maxY = m - bounds.top * view.z;
+            view.x = Math.min(maxX, Math.max(minX, view.x));
+            view.y = Math.min(maxY, Math.max(minY, view.y));
+        }
+
+        // zoom autour d'un point de l'écran (sx, sy)
+        function zoomAt(sx, sy, factor, animate) {
+            const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view.z * factor));
+            const k = z / view.z;
+            view.x = sx - (sx - view.x) * k;
+            view.y = sy - (sy - view.y) * k;
+            view.z = z;
+            clampView();
+            applyView(animate);
+        }
+
+        // cadre toutes les toiles (zoom max) ou une vue de départ plus proche
+        function fitView(zoomCap, animate) {
+            const w = canvasEl.clientWidth, h = canvasEl.clientHeight, m = 40;
+            const bw = bounds.right - bounds.left, bh = bounds.bottom - bounds.top;
+            view.z = Math.min(zoomCap, (w - 2 * m) / bw, (h - 2 * m) / bh);
+            view.z = Math.max(MIN_ZOOM, view.z);
+            view.x = w / 2 - (bounds.left + bw / 2) * view.z;
+            view.y = h / 2 - (bounds.top + bh / 2) * view.z;
+            applyView(animate);
+        }
+
+        function startView() {
+            const w = canvasEl.clientWidth, h = canvasEl.clientHeight;
+            view.z = w < 600 ? 0.45 : 0.7;
+            const cx = (bounds.left + bounds.right) / 2, cy = (bounds.top + bounds.bottom) / 2;
+            view.x = w / 2 - cx * view.z;
+            view.y = h / 2 - cy * view.z;
+            clampView();
+            applyView(false);
+        }
+
+        function loadImage(src) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.onload = img.onerror = () => resolve(img);
+                img.src = src;
+            });
+        }
+
+        // Accrochage façon "salon" : colonnes irrégulières, tailles et écarts variés
+        async function buildCanvas() {
+            canvasBuilt = true;
+            const loaded = await Promise.all(images.map(loadImage));
+            const n = loaded.length;
+            const cols = Math.max(3, Math.round(Math.sqrt(n * 1.6)));
+            const colW = 420;
+            const colHeights = new Array(cols).fill(0).map(() => Math.random() * 160);
+            const items = [];
+
+            loaded.forEach((img, index) => {
+                const src = images[index];
+                const item = document.createElement('div');
+                item.className = 'canvas-item';
+                const width = 230 + Math.random() * 120;
+                item.style.width = width + 'px';
+                img.alt = `Product ${index + 1}`;
+                img.draggable = false;
+                item.appendChild(img);
+                const code = document.createElement('div');
+                code.className = 'product-code';
+                code.textContent = `P-${index + 1}`;
+                item.appendChild(code);
+                worldEl.appendChild(item);
+                if (img.naturalWidth) BaroqueFrames.wrap(img, BaroqueFrames.randomParams(src));
+                items.push({ item, width });
+            });
+
+            // on place chaque toile dans la colonne la moins remplie
+            items.forEach(({ item, width }) => {
+                let c = 0;
+                for (let i = 1; i < cols; i++) if (colHeights[i] < colHeights[c]) c = i;
+                const x = c * colW + Math.random() * (colW - 60 - width);
+                const y = colHeights[c];
+                item.style.left = x + 'px';
+                item.style.top = y + 'px';
+                colHeights[c] = y + item.offsetHeight + 70 + Math.random() * 90;
+            });
+
+            bounds = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+            items.forEach(({ item }) => {
+                const l = item.offsetLeft, t = item.offsetTop;
+                bounds.left = Math.min(bounds.left, l);
+                bounds.top = Math.min(bounds.top, t);
+                bounds.right = Math.max(bounds.right, l + item.offsetWidth);
+                bounds.bottom = Math.max(bounds.bottom, t + item.offsetHeight);
+            });
+            startView();
+        }
+
+        // --- gestes : glisser, pincer, molette ---
+        const pointers = new Map();
+        let gesture = null;   // { x, y, dist, moved }
+        let idleTimer = null;
+
+        function markMoving() {
+            worldEl.classList.add('moving');
+            hintEl.classList.add('hidden');
+            clearTimeout(idleTimer);
+            // une fois immobile, on retire will-change pour que les cadres redeviennent nets
+            idleTimer = setTimeout(() => worldEl.classList.remove('moving'), 180);
+        }
+
+        function gestureCenter() {
+            const pts = [...pointers.values()];
+            const x = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+            const y = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+            const dist = pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+            return { x, y, dist };
+        }
+
+        canvasEl.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            canvasEl.setPointerCapture(e.pointerId);
+            pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            const c = gestureCenter();
+            gesture = { ...c, moved: gesture ? gesture.moved : false, target: e.target };
+            canvasEl.classList.add('dragging');
+        });
+
+        canvasEl.addEventListener('pointermove', (e) => {
+            if (!pointers.has(e.pointerId)) return;
+            pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            const c = gestureCenter();
+            const dx = c.x - gesture.x, dy = c.y - gesture.y;
+            if (!gesture.moved && Math.hypot(dx, dy) < 5 && pointers.size === 1) return;
+            gesture.moved = true;
+            view.x += dx;
+            view.y += dy;
+            if (pointers.size > 1 && gesture.dist > 0) {
+                zoomAt(c.x, c.y, c.dist / gesture.dist, false);
+            } else {
+                clampView();
+                applyView(false);
+            }
+            gesture.x = c.x; gesture.y = c.y; gesture.dist = c.dist;
+            markMoving();
+        });
+
+        function endPointer(e) {
+            if (!pointers.has(e.pointerId)) return;
+            pointers.delete(e.pointerId);
+            if (pointers.size === 0) {
+                canvasEl.classList.remove('dragging');
+                // simple clic sur une toile : plein écran
+                if (!gesture.moved && e.type === 'pointerup' && gesture.target.tagName === 'IMG') {
+                    openFullscreen(gesture.target);
+                }
+                gesture = null;
+            } else {
+                gesture = { ...gestureCenter(), moved: true, target: null };
+            }
+        }
+        canvasEl.addEventListener('pointerup', endPointer);
+        canvasEl.addEventListener('pointercancel', endPointer);
+
+        canvasEl.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            if (e.ctrlKey || e.metaKey) {
+                // pincement sur trackpad, ou Ctrl + molette
+                // (limité par cran, pour qu'une molette de souris ne saute pas d'un coup)
+                const d = Math.max(-30, Math.min(30, e.deltaY));
+                zoomAt(e.clientX, e.clientY, Math.exp(-d * 0.01), false);
+            } else {
+                view.x -= e.deltaX;
+                view.y -= e.deltaY;
+                clampView();
+                applyView(false);
+            }
+            markMoving();
+        }, { passive: false });
+
+        const centerX = () => canvasEl.clientWidth / 2, centerY = () => canvasEl.clientHeight / 2;
+        document.getElementById('zoomIn').onclick = () => zoomAt(centerX(), centerY(), 1.4, true);
+        document.getElementById('zoomOut').onclick = () => zoomAt(centerX(), centerY(), 1 / 1.4, true);
+        document.getElementById('zoomFit').onclick = () => fitView(1, true);
+
+        document.addEventListener('keydown', (e) => {
+            if (!document.body.classList.contains('canvas-mode') || document.querySelector('.fullscreen-view')) return;
+            const step = 120;
+            const keys = {
+                ArrowLeft: () => { view.x += step; }, ArrowRight: () => { view.x -= step; },
+                ArrowUp: () => { view.y += step; }, ArrowDown: () => { view.y -= step; },
+            };
+            if (keys[e.key]) { keys[e.key](); clampView(); applyView(true); }
+            else if (e.key === '+' || e.key === '=') zoomAt(centerX(), centerY(), 1.4, true);
+            else if (e.key === '-') zoomAt(centerX(), centerY(), 1 / 1.4, true);
+            else if (e.key === '0') fitView(1, true);
+            else return;
+            e.preventDefault();
+        });
+
+        window.addEventListener('resize', () => { if (bounds) { clampView(); applyView(false); } });
+
+        // --- bascule Grille / Canvas (retenue dans l'adresse : #canvas) ---
+        function setMode(mode) {
+            const isCanvas = mode === 'canvas';
+            document.body.classList.toggle('canvas-mode', isCanvas);
+            document.querySelectorAll('.mode-switch button').forEach((b) =>
+                b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+            history.replaceState(null, '', isCanvas ? '#canvas' : location.pathname + location.search);
+            if (isCanvas && !canvasBuilt) {
+                if (matchMedia('(pointer: coarse)').matches) hintEl.textContent = 'Glisse pour te déplacer · pince pour zoomer';
+                setTimeout(() => hintEl.classList.add('hidden'), 6000);
+                buildCanvas();
+            }
+        }
+        document.querySelectorAll('.mode-switch button').forEach((b) =>
+            b.addEventListener('click', () => setMode(b.dataset.mode)));
+        if (location.hash === '#canvas') setMode('canvas');
+
         // Fonction pour ouvrir l'image en plein écran
         function openFullscreen(img) {
             const fullScreenDiv = document.createElement('div');
+            fullScreenDiv.className = 'fullscreen-view';
             fullScreenDiv.style.position = 'fixed';
             fullScreenDiv.style.top = '0';
             fullScreenDiv.style.left = '0';
