@@ -366,8 +366,47 @@
             return { x, y, dist };
         }
 
+        // ---------- Inertie : au lâcher, le mur continue sur sa lancée puis ralentit ----------
+        let samples = [];          // dernières positions du doigt, pour mesurer sa vitesse
+        let inertiaRaf = 0;
+
+        function stopInertia() {
+            cancelAnimationFrame(inertiaRaf);
+            inertiaRaf = 0;
+        }
+
+        function startInertia(releaseTime) {
+            const recent = samples.filter((p) => releaseTime - p.t < 100);
+            samples = [];
+            if (recent.length < 2 || releaseTime - recent[recent.length - 1].t > 50) return; // doigt arrêté avant de lâcher
+            const a = recent[0], b = recent[recent.length - 1];
+            const dt = Math.max(1, b.t - a.t);
+            let vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt;   // px par ms
+            if (Math.hypot(vx, vy) < 0.15) return;
+            let last = performance.now();
+            const step = (now) => {
+                const elapsed = Math.min(32, now - last);
+                last = now;
+                const px = view.x, py = view.y;
+                view.x += vx * elapsed;
+                view.y += vy * elapsed;
+                clampView();
+                // contre un bord : on arrête dans cette direction
+                if (view.x !== px + vx * elapsed) vx = 0;
+                if (view.y !== py + vy * elapsed) vy = 0;
+                const decay = Math.exp(-elapsed / 325);   // freinage proche du défilement d'iOS
+                vx *= decay; vy *= decay;
+                applyView(false);
+                markMoving();
+                inertiaRaf = Math.hypot(vx, vy) > 0.02 ? requestAnimationFrame(step) : 0;
+            };
+            inertiaRaf = requestAnimationFrame(step);
+        }
+
         canvasEl.addEventListener('pointerdown', (e) => {
             if (e.button !== 0 && e.pointerType === 'mouse') return;
+            stopInertia();
+            samples = [];
             canvasEl.setPointerCapture(e.pointerId);
             pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
             const c = gestureCenter();
@@ -391,6 +430,12 @@
                 applyView(false);
             }
             gesture.x = c.x; gesture.y = c.y; gesture.dist = c.dist;
+            if (pointers.size === 1) {
+                samples.push({ x: c.x, y: c.y, t: e.timeStamp });
+                if (samples.length > 20) samples.shift();
+            } else {
+                samples = [];   // pas d'élan après un pincement
+            }
             markMoving();
         });
 
@@ -402,9 +447,12 @@
                 // simple clic sur une toile : plein écran
                 if (!gesture.moved && e.type === 'pointerup' && gesture.target.tagName === 'IMG') {
                     openFullscreen(gesture.target);
+                } else if (gesture.moved && e.type === 'pointerup') {
+                    startInertia(e.timeStamp);
                 }
                 gesture = null;
             } else {
+                samples = [];
                 gesture = { ...gestureCenter(), moved: true, target: null };
             }
         }
@@ -413,6 +461,7 @@
 
         canvasEl.addEventListener('wheel', (e) => {
             e.preventDefault();
+            stopInertia();
             if (e.ctrlKey || e.metaKey) {
                 // pincement sur trackpad, ou Ctrl + molette
                 // (limité par cran, pour qu'une molette de souris ne saute pas d'un coup)
@@ -431,6 +480,7 @@
 
         document.addEventListener('keydown', (e) => {
             if (!document.body.classList.contains('canvas-mode') || document.querySelector('.fullscreen-view')) return;
+            stopInertia();
             const step = 120;
             const keys = {
                 ArrowLeft: () => { view.x += step; }, ArrowRight: () => { view.x -= step; },
